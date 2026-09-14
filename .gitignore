@@ -1,0 +1,41 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# 临时/工具产物
+~$*.pptx
+~$*.doc
+*.tmp
+.codex_tmp_*.log
+
+# 数据与模型（大文件不入库，仅保留结构与说明）
+data/raw/
+data/images/
+runs/
+weights/*.pt
+weights/*.om
+*.onnx
+
+# 参考资料（体积大：视频/PDF/固件/源码包，约 4.7GB，不入库）
+课程设计-小车/
+
+# 大文件兜底
+*.mp4
+*.rar
+*.zip
+*.iso
+*.om
+*.ckpt
+
+# 编辑器
+.vscode/settings.json
+.idea/
+
+# 系统
+Thumbs.db
+desktop.ini

@@ -1,0 +1,4 @@
+# 本机开发依赖（板端另装 CANN/MindSpore/ROS2）
+pyserial>=3.5
+numpy>=2.0
+opencv-python>=4.8
