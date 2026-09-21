@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""自动寻路避障（Patrol）：雷达扫描 → 选空旷方向 → 底盘直行/转向。--seconds 限时自停。
+"""自动寻路避障（Patrol v2）：雷达分区计数判障（吸收厂家参数口径）→ 转向绕行。
 
-    cd ~/ZZZ && sudo pkill -f rosmaster_main.py
-    python3 car/patrol.py --dry
+判障（参考厂家 laser_Avoidance_a1_R2 思路，独立实现）：
+  前区   ±(sector_deg=20°)      计数 dist < response_dist*1.5 的点
+  左区   (180-sector_deg..180)  同上（厂家坐标 front=±180°）
+  右区   同上
+  计数 > warn_count(=10) 才算该区"有障碍"（单点噪声不算）。
+行为：有障碍边转边走（linear 保持 speed），障碍分区组合决定左/右绕；
+无障碍直行；--seconds 限时自停；SIGTERM/SIGINT 安全停车。
+
+    python3 car/patrol.py --dry            # 只决策不动车
     python3 car/patrol.py --seconds 45 --speed 20
 """
 from __future__ import annotations
@@ -21,37 +28,49 @@ from car import protocol as P  # noqa: E402
 from car.lidar_a1 import LidarA1  # noqa: E402
 from car.rosmaster import Rosmaster  # noqa: E402
 
-GO_CLEAR = 0.60
+
+def count_sector(pts, lo_deg: float, hi_deg: float, dist_m: float) -> int:
+    """统计角度区间 [lo,hi) 内距离 < dist_m 的点数。deg: 0=车头，顺时针为正，范围 (-180,180]。"""
+    n = 0
+    for a, d in pts:
+        deg = (math.degrees(a) + 180.0) % 360.0 - 180.0   # (-180,180]
+        if lo_deg <= deg < hi_deg and d < dist_m:
+            n += 1
+    return n
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--port", default="/dev/myserial")
-    ap.add_argument("--seconds", type=int, default=45)
-    ap.add_argument("--speed", type=int, default=20)
-    ap.add_argument("--stop-dist", type=float, default=0.25)
+    ap.add_argument("--seconds", type=int, default=45, help="限时自停（秒），0=不限时")
+    ap.add_argument("--speed", type=int, default=20, help="直线速度 0-100")
+    ap.add_argument("--response-dist", type=float, default=0.55,
+                    help="厂家口径 ResponseDist(m)，计障阈值 = ×1.5")
+    ap.add_argument("--sector-deg", type=float, default=20.0, help="前区半角(°)")
+    ap.add_argument("--warn-count", type=int, default=10, help="分区告警计数阈值")
+    ap.add_argument("--angular", type=float, default=25.0, help="绕行转向角(°)")
     ap.add_argument("--steer-sign", type=float, default=1.0)
     args = ap.parse_args()
 
-    # 角度约定：雷达回 0..2π rad（顺时针），0°=车头方向
-    def fwd_min(pts, half_deg=30):
-        best = None
-        for a, d in pts:
-            deg = (math.degrees(a) + 360) % 360
-            if deg <= half_deg or deg >= 360 - half_deg:
-                best = d if best is None else min(best, d)
-        return best
+    thresh = args.response_dist * 1.5
+    half = args.sector_deg          # 前区半角
+    lo, hi = half, half * 2         # 侧区带宽 = 20°..40°
 
-    def side_min(pts, side: str):
-        best = None
+    def counts(pts):
+        """deg 约定：0=车头，正值=顺时针（车右侧），(-180,180]。"""
+        front = left = right = 0
         for a, d in pts:
-            deg = (math.degrees(a) + 360) % 360
-            if side == "L" and 30 < deg < 120:
-                best = d if best is None else min(best, d)
-            if side == "R" and -120 < deg < -30:
-                best = d if best is None else min(best, d)
-        return best
+            deg = (math.degrees(a) + 180.0) % 360.0 - 180.0
+            if d >= thresh:
+                continue
+            if abs(deg) <= half:
+                front += 1
+            elif hi >= deg > lo:        # 头右带 → 右区
+                right += 1
+            elif -hi <= deg < -lo:      # 头左带 → 左区
+                left += 1
+        return front, left, right
 
     QUIT = False
     signal.signal(signal.SIGTERM, lambda *_: globals().__setitem__("QUIT", True))
@@ -63,39 +82,49 @@ def main() -> int:
         car.start_receive()
         car.set_car_type(P.CARTYPE_R2)
 
-    deadline = time.time() + args.seconds
+    deadline = time.time() + args.seconds if args.seconds > 0 else None
+    print(f"[patrol] thresh={thresh:.2f}m 区半角={args.sector_deg}° 计数>{args.warn_count} 触发", flush=True)
     try:
-        while not QUIT and time.time() < deadline:
+        while not QUIT and (deadline is None or time.time() < deadline):
             time.sleep(0.05)
             pts = lidar.latest_frame()
             if len(pts) < 60:
                 continue
-            front = fwd_min(pts)
-            left = side_min(pts, "L")
-            right = side_min(pts, "R")
-            left = left if left is not None else 0
-            if right is None:
-                right = 0
-            if front is None or front > GO_CLEAR:
-                if car:
-                    car.set_car_run(1, args.speed)
-                    car.set_akm_steering_angle(0)
-                act = "直行"
+            front, left, right = counts(pts)
+            warn_f = front > args.warn_count
+            warn_l = left > args.warn_count
+            warn_r = right > args.warn_count
+            steer = 0
+            if warn_f and warn_l and warn_r:
+                steer, act = -args.angular, "前+左+右 全堵 → 右转"
+            elif warn_f and not warn_l and warn_r:
+                steer, act = args.angular, "前+右 堵 → 左转"
+            elif warn_f and warn_l and not warn_r:
+                steer, act = -args.angular, "前+左 堵 → 右转"
+            elif warn_f:
+                steer, act = args.angular, "正前方堵 → 左转"
+            elif warn_l and warn_r:
+                steer, act = -args.angular, "两侧堵 → 右转"
+            elif warn_l:
+                steer, act = -args.angular, "左侧近 → 微右转"
+            elif warn_r:
+                steer, act = args.angular, "右侧近 → 微左转"
             else:
-                if left > (right if right else 0):
-                    steer = 25
-                    act = f"左绕 L{left:.2f} R{right:.2f}"
+                steer, act = 0, "畅通 → 直行"
+            if car:
+                car.set_akm_steering_angle(int(steer * args.steer_sign), ctrl_car=True)
+                if abs(steer) < 1:
+                    car.set_car_run(1, args.speed)
                 else:
-                    steer = -25
-                    act = f"右绕 R{right:.2f} L{left:.2f}"
-                if car:
-                    car.set_akm_steering_angle(int(steer * args.steer_sign), ctrl_car=True)
-                if front < args.stop_dist:
-                    if car:
-                        car.set_car_run(0, 0)
-                    act += f" 前拦{front:.2f} 急停"
-            f_str = "--" if front is None else f"{front:.2f}"
-            print(f"front={f_str}m | {act}", flush=True)
+                    car.set_car_run(1, max(10, args.speed // 2))
+            f, l, r = "--", "--", "--"
+            if front:
+                f = str(front)
+            if left:
+                l = str(left)
+            if right:
+                r = str(right)
+            print(f"计障 F{f} L{l} R{r} | steer={steer:+.0f}° {act}", flush=True)
     finally:
         if car:
             car.reset_car_state()
