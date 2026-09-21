@@ -1,0 +1,18 @@
+# 复制到 C:\Users\<你>\.ssh\config （若已有内容则追加）
+# 用途：用 `ssh car` / `scp ... car:` 免密、免记忆登录小车
+
+Host car
+    HostName 192.168.1.11
+    User HwHiAiUser
+    IdentityFile ~/.ssh/id_ed25519
+    # 车若走自发热点，IP 可能是 192.168.4.1，按实际改
+    ServerAliveInterval 30
+    StrictHostKeyChecking accept-new
+
+# 备用账户（首次不确定用户名时，临时用这些命令行登录）
+# Host car-pi
+#     HostName 192.168.1.11
+#     User pi
+# Host car-orangepi
+#     HostName 192.168.1.11
+#     User orangepi

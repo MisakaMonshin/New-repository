@@ -201,6 +201,8 @@ def find_frame(buf: bytearray) -> Tuple[Optional[Frame], bytearray]:
             del buf[0]
         if len(buf) < 2:
             return None, buf
+    if len(buf) < 3:
+        return None, buf
     total = buf[2] + 2
     if len(buf) < total:
         return None, buf
@@ -229,6 +231,15 @@ def parse_report(func: int, data: bytes) -> dict:
             "gyro": (g[0] * gyro_ratio, g[1] * -gyro_ratio, g[2] * -gyro_ratio),
             "accel": (g[3] * accel_ratio, g[4] * accel_ratio, g[5] * accel_ratio),
             "mag": (g[6], g[7], g[8]),
+        }
+    if func == FUNC_REPORT_ICM_RAW:
+        g = struct.unpack("<hhhhhhhhh", data[:18])
+        ratio = 1 / 1000.0   # ICM20948: 原始/1000
+        return {
+            "type": "imu_raw",
+            "gyro": (g[0] * ratio, g[1] * ratio, g[2] * ratio),
+            "accel": (g[3] * ratio, g[4] * ratio, g[5] * ratio),
+            "mag": (g[6] * ratio, g[7] * ratio, g[8] * ratio),
         }
     if func == FUNC_REPORT_IMU_ATT:
         roll, pitch, yaw = struct.unpack("<hhh", data[:6])

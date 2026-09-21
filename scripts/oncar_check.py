@@ -58,6 +58,7 @@ def main() -> int:
             print(f"[FAIL] {name}: {exc!r}")
 
     with car:
+        step("启动接收线程", lambda: car.start_receive())
         step("设置车型 R2(5)", lambda: car.set_car_type(P.CARTYPE_R2))
         step("开自动上报", lambda: car.set_auto_report(True))
         step("蜂鸣器响一下", lambda: (car.beep(1), time.sleep(0.3), car.beep(0)))

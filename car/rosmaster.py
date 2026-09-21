@@ -73,9 +73,12 @@ class Rosmaster:
     def _receive_loop(self) -> None:
         buf = bytearray()
         while self._running:
-            chunk = self.ser.read(64)
-            if chunk:
-                buf.extend(chunk)
+            try:
+                chunk = self.ser.read(64)
+                if chunk:
+                    buf.extend(chunk)
+            except Exception:  # noqa: BLE001  —— 退出竞态时 recv 线程直接自杀
+                break
             while True:
                 frame, buf = P.find_frame(buf)
                 if frame is None:
@@ -122,6 +125,10 @@ class Rosmaster:
 
     def stop_motion(self) -> None:
         self._write(P.cmd_car_run(0, 0, self.car_type))
+
+    def reset_car_state(self) -> None:
+        """复位状态：停车+关灯+关蜂鸣器（0x0F）。"""
+        self._write(P.cmd_reset_state())
 
     def beep(self, on_time_ms: int = 1) -> None:
         self._write(P.cmd_beep(on_time_ms))
