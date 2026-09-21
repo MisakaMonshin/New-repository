@@ -96,9 +96,10 @@
 | O4 | 数据采集+标注方案（六要素规范、采集脚本） | ✅ | `tools/collect_dataset.py`、`tools/capture_image.py`、`docs/dataset.md` |
 | O5 | 重训练流程预研（官方样例/ATC/对比实验） | ✅ | `docs/retrain_plan.md`、`train/` |
 | O6 | ROS2 节点骨架（自写串口/摄像头节点，加分 10-20） | ✅ | `ros2_ws/src/car_bridge/` |
-| O7 | 报告框架（对齐大纲结构，占 30%） | ✅ | `docs/report/outline.md` |
+| O7 | 报告框架（对齐大纲结构，占 30%） | ✅ | `docs/report/outline.md`、**初稿 `draft.md`（2026-09-22）** |
 | O8 | 上车 checklist + 一键自检脚本 | ✅ | `docs/oncar_checklist.md`、`scripts/oncar_check.py` |
 | O9 | 验收/个人交付对照表 | ✅ | `docs/acceptance.md` |
+| O10 | 雷达驱动+避障巡逻（自写 A1 驱动、分区计数判障） | ✅（待实车验证） | `car/lidar_a1.py`、`car/patrol.py` v2、`docs/vendor_ref.md` |
 
 > 离线准备（O1–O9）已于 2026-09-14 全部完成；后续进入"上车验证 + 数据/模型 + 报告填充"。
 
