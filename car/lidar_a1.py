@@ -89,7 +89,7 @@ class LidarA1:
             while len(buf) >= 5:
                 b0, b1, b2, d0, d1 = buf[:5]
                 quality = b0 >> 2
-                s_flag, inv = b0 & 1, (b0 >> 1) & 1
+                s_flag, inv = b0 & 1, (b0 >> 1) & 1   # S=bit0，S̄=bit1（实测校准）
                 chk = b1 & 1
                 if not (s_flag != inv and chk == 1):
                     del buf[:1]
@@ -100,14 +100,21 @@ class LidarA1:
                 angle = (((b1 & 0x7F) << 7) | (b2 & 0x7F)) / 64.0
                 dist = d0 | (d1 << 8)
                 del buf[:5]
-                if quality == 0 or dist == 0:
-                    continue
-                if s_flag:
+
+                def _publish():
+                    """换帧：把累积点发布到 _frame（S 标志=新圈开始）。"""
                     with self._lock:
                         self._frame = [(a * math.pi / 180.0, d / 1000.0) for a, d in points]
-                        pts = points
-                    points = []
+                        pts = list(points)
+                    points.clear()
                     cb = getattr(self, "_cb", None)
                     if cb:
                         cb(pts)
+
+                if s_flag:
+                    _publish()
+                    if self._debug and self._frame:
+                        print(f"[lidar-dbg] 单圈发布 {len(self._frame)} 点", flush=True)
+                if quality == 0 or dist == 0:
+                    continue
                 points.append((angle, dist))

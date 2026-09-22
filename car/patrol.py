@@ -48,9 +48,11 @@ def main() -> int:
     ap.add_argument("--response-dist", type=float, default=0.55,
                     help="厂家口径 ResponseDist(m)，计障阈值 = ×1.5")
     ap.add_argument("--sector-deg", type=float, default=20.0, help="前区半角(°)")
-    ap.add_argument("--warn-count", type=int, default=10, help="分区告警计数阈值")
+    ap.add_argument("--warn-count", type=int, default=5, help="分区告警计数阈值")
     ap.add_argument("--angular", type=float, default=25.0, help="绕行转向角(°)")
     ap.add_argument("--steer-sign", type=float, default=1.0)
+    ap.add_argument("--angle-offset", type=float, default=0.0,
+                    help="雷达零点相对车头的安装偏角(°)，经标定后传入；正=雷达0°顺时针偏离车头")
     args = ap.parse_args()
 
     thresh = args.response_dist * 1.5
@@ -58,10 +60,14 @@ def main() -> int:
     lo, hi = half, half * 2         # 侧区带宽 = 20°..40°
 
     def counts(pts):
-        """deg 约定：0=车头，正值=顺时针（车右侧），(-180,180]。"""
+        """deg 约定：0=车头，正值=顺时针（车右侧），(-180,180]。angle-offset 补偿安装偏角。"""
         front = left = right = 0
         for a, d in pts:
-            deg = (math.degrees(a) + 180.0) % 360.0 - 180.0
+            deg = (math.degrees(a) + 180.0) % 360.0 - 180.0 - args.angle_offset
+            if deg > 180.0:
+                deg -= 360.0
+            elif deg <= -180.0:
+                deg += 360.0
             if d >= thresh:
                 continue
             if abs(deg) <= half:
@@ -77,6 +83,7 @@ def main() -> int:
     signal.signal(signal.SIGINT, lambda *_: globals().__setitem__("QUIT", True))
 
     lidar = LidarA1(LidarA1.find_port() or "/dev/rplidar")
+    lidar.start()
     car = None if args.dry else Rosmaster(port=args.port, car_type=P.CARTYPE_R2)
     if car:
         car.start_receive()
@@ -95,20 +102,21 @@ def main() -> int:
             warn_l = left > args.warn_count
             warn_r = right > args.warn_count
             steer = 0
+            # 我们约定：阿克曼转向角 负=左、正=右（与官方协议一致）
             if warn_f and warn_l and warn_r:
-                steer, act = -args.angular, "前+左+右 全堵 → 右转"
+                steer, act = args.angular, "前+左+右 全堵 → 右转"
             elif warn_f and not warn_l and warn_r:
-                steer, act = args.angular, "前+右 堵 → 左转"
+                steer, act = -args.angular, "前+右 堵 → 左转"
             elif warn_f and warn_l and not warn_r:
-                steer, act = -args.angular, "前+左 堵 → 右转"
+                steer, act = args.angular, "前+左 堵 → 右转"
             elif warn_f:
-                steer, act = args.angular, "正前方堵 → 左转"
+                steer, act = -args.angular, "正前方堵 → 左转"
             elif warn_l and warn_r:
-                steer, act = -args.angular, "两侧堵 → 右转"
+                steer, act = args.angular, "两侧堵 → 右转"
             elif warn_l:
-                steer, act = -args.angular, "左侧近 → 微右转"
+                steer, act = args.angular, "左侧近 → 微右转"
             elif warn_r:
-                steer, act = args.angular, "右侧近 → 微左转"
+                steer, act = -args.angular, "右侧近 → 微左转"
             else:
                 steer, act = 0, "畅通 → 直行"
             if car:

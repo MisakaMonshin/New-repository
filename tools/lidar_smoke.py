@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
-"""雷达冒烟测试 V3（修复后版本，角度单位为弧度、距离单位为米）。"""
+"""LidarA1 debug 冒烟：开 debug 观察首包与丢弃计数。"""
 from __future__ import annotations
 
 import math
@@ -11,17 +10,14 @@ from pathlib import Path
 sys.path.insert(0, "/home/pi/ZZZ")
 from car.lidar_a1 import LidarA1  # noqa: E402
 
-lidar = LidarA1(LidarA1.find_port() or "/dev/rplidar")
+lidar = LidarA1(LidarA1.find_port() or "/dev/rplidar", debug=True)
 lidar.start()
-frame = None
-for _ in range(8):
+for i in range(8):
     time.sleep(0.8)
     frame = lidar.latest_frame()
+    print(f"t+{(i+1)*0.8:.1f}s 点数={len(frame)}", flush=True)
     if len(frame) > 60:
+        dists = [round(d, 2) for _, d in frame]
+        print(f"距离 {min(dists):.2f}~{max(dists):.2f} m")
         break
-print("最新单圈点数:", len(frame))
-if frame:
-    degs = sorted((round(math.degrees(a), 1) % 360) for a, _ in frame)
-    dists = [round(d, 2) for _, d in frame]
-    print(f"角范围: {degs[0]}~{degs[-1]}° | 距离: {min(dists):.2f}~{max(dists):.2f} m | 点数 {len(frame)}")
 lidar.stop()
