@@ -2,6 +2,9 @@
 
 > 目标：在有限的上车时间里，最快把基础项 1–6 全部跑通并留下证据。
 > 每步都截图/录像存到 `docs/log/assets/YYYY-MM-DD/`。
+> ⚠️ 2026-09-22：§0/§1/§2 仍是旧平台（Orange Pi）口径**待整修**；实车 = 树莓派 5，
+> `ssh pi@192.168.1.99`（密码 yahboom，已配免密 `ssh car`）。演示前流程以
+> `docs/demo_script.md` §0 为准。
 
 ## 0. 让电脑与车同网（基础项 2 前置）
 
@@ -36,7 +39,23 @@ python3 --version
 # 在板子上（或把 car/ 拷到板子）运行自检脚本：
 python3 scripts/oncar_check.py --port /dev/myserial
 ```
-脚本会：设置车型 R2→开自动上报→蜂鸣器→后轮分别正反转→前舵机左右打角→打印电池/编码器/姿态。
+脚本会：设置车型 R2→开自动上报→蜂鸣器→后轮分别正反转→前舵机满舵左右→打印电池/编码器/姿态/中位角。
+
+## 3.5 转向标定（转向不灵先做这个）
+
+```bash
+python3 tools/steer_sweep.py                # 读中位角 + 满舵扫描（±45），看两边行程对称否
+python3 tools/steer_sweep.py --find-middle  # 轮不正：步进找"前轮正对车头"的中位角
+python3 tools/steer_sweep.py --set-middle 96 [--save]   # 临时（断电失效）/永久（慎用）
+```
+
+## 3.6 雷达标定（判障方向/距离刻度）
+
+```bash
+python3 tools/lidar_smoke.py      # 纸箱放 1m 外：距离应 ≈1.0m（旧版 4 倍偏大已修）
+python3 tools/lidar_polar12.py    # 纸箱放车正前 1m：记下出现的扇区 → 得 --angle-offset
+# patrol --dry 把纸箱放车左侧：若计障出现在 R → 加 --flip
+```
 
 ## 4. 基础项 3：驱动轮单独正反转
 

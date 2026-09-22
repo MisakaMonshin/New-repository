@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """自动寻路避障（Patrol v2）：雷达分区计数判障（吸收厂家参数口径）→ 转向绕行。
 
-判障（参考厂家 laser_Avoidance_a1_R2 思路，独立实现）：
+判障（参考厂家 laser_Avoidance_a1_R2 思路，独立实现，参数按官方口径）：
   前区   ±(sector_deg=20°)      计数 dist < response_dist*1.5 的点
-  左区   (180-sector_deg..180)  同上（厂家坐标 front=±180°）
-  右区   同上
+  左/右区 20°~40° 带            同上（ResponseDist0.55m×1.5、LaserAngle40°）
   计数 > warn_count(=10) 才算该区"有障碍"（单点噪声不算）。
-行为：有障碍边转边走（linear 保持 speed），障碍分区组合决定左/右绕；
-无障碍直行；--seconds 限时自停；SIGTERM/SIGINT 安全停车。
+行为：有障碍边转边走，障碍分区组合决定左/右绕；无障碍直行；
+--seconds 限时自停；SIGTERM/SIGINT 安全停车。
+雷达坐标标定：--angle-offset 安装偏角、--flip 镜像（现场用纸箱标定后传入）。
 
     python3 car/patrol.py --dry            # 只决策不动车
     python3 car/patrol.py --seconds 45 --speed 20
@@ -48,12 +48,15 @@ def main() -> int:
     ap.add_argument("--response-dist", type=float, default=0.55,
                     help="厂家口径 ResponseDist(m)，计障阈值 = ×1.5")
     ap.add_argument("--sector-deg", type=float, default=20.0, help="前区半角(°)")
-    ap.add_argument("--warn-count", type=int, default=5, help="分区告警计数阈值")
-    ap.add_argument("--angular", type=float, default=25.0, help="绕行转向角(°)")
+    ap.add_argument("--warn-count", type=int, default=10, help="分区告警计数阈值（官方口径 >10）")
+    ap.add_argument("--angular", type=float, default=35.0, help=f"绕行转向角(°)，上限 {P.AKM_STEER_MAX}")
     ap.add_argument("--steer-sign", type=float, default=1.0)
     ap.add_argument("--angle-offset", type=float, default=0.0,
                     help="雷达零点相对车头的安装偏角(°)，经标定后传入；正=雷达0°顺时针偏离车头")
+    ap.add_argument("--flip", action="store_true",
+                    help="雷达角方向与车左右相反时置位（镜像），现场标定后传入")
     args = ap.parse_args()
+    args.angular = max(-P.AKM_STEER_MAX, min(P.AKM_STEER_MAX, args.angular))
 
     thresh = args.response_dist * 1.5
     half = args.sector_deg          # 前区半角
@@ -63,7 +66,10 @@ def main() -> int:
         """deg 约定：0=车头，正值=顺时针（车右侧），(-180,180]。angle-offset 补偿安装偏角。"""
         front = left = right = 0
         for a, d in pts:
-            deg = (math.degrees(a) + 180.0) % 360.0 - 180.0 - args.angle_offset
+            deg = (math.degrees(a) + 180.0) % 360.0 - 180.0
+            if args.flip:
+                deg = -deg
+            deg -= args.angle_offset
             if deg > 180.0:
                 deg -= 360.0
             elif deg <= -180.0:
@@ -90,7 +96,9 @@ def main() -> int:
         car.set_car_type(P.CARTYPE_R2)
 
     deadline = time.time() + args.seconds if args.seconds > 0 else None
-    print(f"[patrol] thresh={thresh:.2f}m 区半角={args.sector_deg}° 计数>{args.warn_count} 触发", flush=True)
+    drv = {"speed": None}
+    print(f"[patrol] thresh={thresh:.2f}m 区半角={args.sector_deg}° 计数>{args.warn_count} 触发"
+          f" 绕行角≤{args.angular:.0f}° flip={args.flip} offset={args.angle_offset:.0f}°", flush=True)
     try:
         while not QUIT and (deadline is None or time.time() < deadline):
             time.sleep(0.05)
@@ -120,11 +128,11 @@ def main() -> int:
             else:
                 steer, act = 0, "畅通 → 直行"
             if car:
-                car.set_akm_steering_angle(int(steer * args.steer_sign), ctrl_car=True)
-                if abs(steer) < 1:
-                    car.set_car_run(1, args.speed)
-                else:
-                    car.set_car_run(1, max(10, args.speed // 2))
+                want = args.speed if abs(steer) < 1 else max(10, args.speed // 2)
+                if want != drv["speed"]:
+                    car.set_car_run(1, want)      # 运动指令只在变速时发，避免覆盖转向
+                    drv["speed"] = want
+                car.set_akm_steering_angle(int(steer * args.steer_sign), ctrl_car=True)  # 转向最后发
             f, l, r = "--", "--", "--"
             if front:
                 f = str(front)

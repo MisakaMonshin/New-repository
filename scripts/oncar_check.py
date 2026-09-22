@@ -65,6 +65,8 @@ def main() -> int:
 
         print(f"固件版本: {car.get_version()}")
         time.sleep(0.3)
+        print(f"阿克曼中位角(0x30): {car.get_akm_default_angle()}（60-120，应≈前轮正前，"
+              f"偏了用 tools/steer_sweep.py 调）")
         print(f"电池电压(raw): {car.get_battery_voltage()}")
         print(f"编码器(M1..M4): {car.get_motor_encoder()}")
         print(f"姿态(roll,pitch,yaw): {car.get_imu_attitude()}")
@@ -78,8 +80,8 @@ def main() -> int:
             step(f"M2 驱动轮反转 {-s}", lambda: (car.set_motor(0, -s, 0, 0), time.sleep(1), car.set_motor(0, 0, 0, 0)))
             step("整车前进", lambda: (car.set_car_run(1, s), time.sleep(1), car.set_car_run(0, 0)))
             step("整车后退", lambda: (car.set_car_run(2, s), time.sleep(1), car.set_car_run(0, 0)))
-            step("前轮左转", lambda: (car.set_akm_steering_angle(-s), time.sleep(1)))
-            step("前轮右转", lambda: (car.set_akm_steering_angle(s), time.sleep(1)))
+            step(f"前轮满舵左 -{P.AKM_STEER_MAX}", lambda: (car.set_akm_steering_angle(-P.AKM_STEER_MAX), time.sleep(1.2)))
+            step(f"前轮满舵右 +{P.AKM_STEER_MAX}", lambda: (car.set_akm_steering_angle(P.AKM_STEER_MAX), time.sleep(1.2)))
             step("前轮回正", lambda: (car.set_akm_steering_angle(0), time.sleep(0.3)))
             step("停车", lambda: car.stop_motion())
 

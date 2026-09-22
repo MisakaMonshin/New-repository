@@ -55,6 +55,11 @@ FUNC_ARM_OFFSET = 0x24
 FUNC_AKM_DEF_ANGLE = 0x30    # 阿克曼默认(中位)角 [id, angle(60-120), state]
 FUNC_AKM_STEER_ANGLE = 0x31  # 阿克曼转向角 [id(|0x80=同时调电机), angle(-45..45)]
 
+# 阿克曼语义（官方 APP 协议"阿克曼配置"节）：中位角=前轮竖直向前时的舵机角，
+# 60..120，临时修改断电失效（forever=0x5F 才写 Flash）；偏角 ±45，左负右正。
+AKM_MIDDLE_MIN, AKM_MIDDLE_MAX = 60, 120
+AKM_STEER_MAX = 45
+
 FUNC_REQUEST_DATA = 0x50     # 请求数据 [function, param]
 FUNC_VERSION = 0x51          # 读固件版本
 FUNC_RESET_FLASH = 0xA0      # 恢复出厂
@@ -124,14 +129,14 @@ def cmd_car_type(car_type: int = CARTYPE_R2, forever: bool = True) -> bytes:
 
 
 def cmd_akm_default_angle(angle: int, servo_id: int = 1, forever: bool = False) -> bytes:
-    """阿克曼中位角 60..120。"""
-    angle = max(60, min(120, int(angle)))
+    """阿克曼中位角 60..120（0x30）。中位=前轮竖直向前；forever(0x5F) 写 Flash，否则断电失效。"""
+    angle = max(AKM_MIDDLE_MIN, min(AKM_MIDDLE_MAX, int(angle)))
     return build(FUNC_AKM_DEF_ANGLE, bytes([servo_id & 0xFF, angle, 0x5F if forever else 0x00]))
 
 
 def cmd_akm_steer(angle: int, servo_id: int = 1, ctrl_car: bool = False) -> bytes:
-    """阿克曼转向偏角 -45..45（左负右正）；ctrl_car 同时调整左右电机速度。"""
-    angle = max(-45, min(45, int(angle)))
+    """阿克曼转向偏角 -45..45（0x31，左负右正）；ctrl_car(id|0x80) 同时调整左右电机速度。"""
+    angle = max(-AKM_STEER_MAX, min(AKM_STEER_MAX, int(angle)))
     sid = (servo_id + 0x80) if ctrl_car else servo_id
     return build(FUNC_AKM_STEER_ANGLE, bytes([sid & 0xFF, angle & 0xFF]))
 
@@ -242,7 +247,8 @@ def parse_report(func: int, data: bytes) -> dict:
             "mag": (g[6] * ratio, g[7] * ratio, g[8] * ratio),
         }
     if func == FUNC_REPORT_IMU_ATT:
-        roll, pitch, yaw = struct.unpack("<hhh", data[:6])
+        # 协议 xlsx 0x0C 字节序：YAW, ROLL, PITCH（弧度 ×10000）
+        yaw, roll, pitch = struct.unpack("<hhh", data[:6])
         return {"type": "attitude", "roll": roll / 10000.0,
                 "pitch": pitch / 10000.0, "yaw": yaw / 10000.0}
     if func == FUNC_REPORT_ENCODER:

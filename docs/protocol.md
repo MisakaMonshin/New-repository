@@ -28,7 +28,7 @@
 | 0x06 | RGB 特效 | `effect(0-6), speed(1-10), parm` | |
 | 0x0A | 上报·速度 | `int16 vx,vy,vz(×1000), uint8 电量` | |
 | 0x0B | 上报·MPU9250 原始 | 9× int16 | 陀螺 ±500dps、加计 ±2g |
-| 0x0C | 上报·姿态角 | 3× int16 (÷10000) | roll,pitch,yaw(rad) |
+| 0x0C | 上报·姿态角 | 3× int16 (÷10000) | **yaw,roll,pitch**(rad)，xlsx 字节序（2026-09-22 更正） |
 | 0x0D | 上报·编码器 | 4× int32 | M1..M4 累计脉冲 |
 | 0x0F | 复位状态 | `0x5F` | 停车+关灯+关蜂鸣器 |
 | **0x10** | **电机 PWM** | `int8 m1..m4` (-100..100，127=保持) | 基础项3/开环 |
@@ -50,8 +50,22 @@
   （与 14 班 PPT"四个驱动轮"表述不符，需向老师确认口径）。
 - 连续运动限幅：`vx∈[-1.8,1.8] m/s`、`vy∈[-0.045,0.045]`、`vz∈[-3,3] rad/s`。
 - 转向：`set_akm_steering_angle(angle, ctrl_car=True)` 可让底盘同时按转角调整两轮速度。
+- **转向两条命令语义**（APP 协议 xlsx"阿克曼配置"节互证）：
+  - `0x30` 中位角 = **前轮竖直向前**时的舵机角（60..120）；`state=0x5F` 写 Flash 永久，
+    否则断电失效。标定工具 `tools/steer_sweep.py`（中位偏了会"一边几乎不转"）。
+  - `0x31` 偏角 = 相对中位的舵机偏角（-45..45，**左负右正**）；`id|0x80` 让底盘同时差速
+    调电机。实际轮角经转向连杆换算后小于指令角 → 尽量用满 ±45。
+  - ⚠️ 这两条**不在**《Rosmaster扩展板与主控板通信协议.xlsx》，出自官方 Rosmaster_Lib
+    V3.3.9 的整理；已与 APP 协议语义互证，上车后可再 diff 车上安装版核对字节序。
 
 ## 4. 代码与测试
 
 - 实现：`car/protocol.py`（纯函数，无串口依赖）、`car/rosmaster.py`（pyserial 封装）。
-- 单测：`tests/test_protocol.py`（12 例，`python tests/test_protocol.py` 全绿）。
+- 单测：`tests/test_protocol.py`（`python tests/test_protocol.py` 全绿）。
+
+## 5. A1 雷达测量节点（官方 sl_lidar_cmd.h 速查）
+
+5 字节/节点（小端）：`sync_quality`（bit0=S 圈首、bit1=S̄ 互补校验、bits7-2=quality）
+\+ `angle_q6_checkbit`（bit0=checkbit 恒 1、bits15..1=angle_q6，1/64°）
+\+ `distance_q2`（**Q2 定点毫米，÷4**）。量程 0.15–12 m（A1M8 规格）。
+解析实现见 `car/lidar_a1.py`（2026-09-22 逐位核对官方 SDK 重写）。

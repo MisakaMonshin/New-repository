@@ -79,6 +79,8 @@ def main() -> int:
                     help="人体框高度占比超过此值视为已贴近（连续两帧确认，停车）")
     ap.add_argument("--steer-sign", type=float, default=1.0,
                     help="转向符号，若现场反向则 -1")
+    ap.add_argument("--steer-max", type=float, default=45.0,
+                    help="最大转向偏角(°)，协议上限 45（越大越灵敏）")
     ap.add_argument("--seconds", type=int, default=0,
                     help="限时自停（秒），0 = 不限时；演示务必设值")
     args = ap.parse_args()
@@ -106,6 +108,8 @@ def main() -> int:
     for _ in range(8):
         cap.read()
 
+    drv = {"speed": None}
+
     try:
         deadline = time.time() + args.seconds if args.seconds > 0 else None
         while not QUIT and (deadline is None or time.time() < deadline):
@@ -119,20 +123,24 @@ def main() -> int:
                 LAST_CX = None                            # 丢失即解锁
                 if car:
                     car.set_car_run(0, 0)
+                    drv["speed"] = None
                 print("未检测到人 → 停车", flush=True)
                 time.sleep(0.3)
                 continue
             cx, height = tgt
             err = (cx - 0.5) * 2.0                     # -1 左 .. +1 右
-            steer = max(-30.0, min(30.0, err * 30.0)) * args.steer_sign
+            steer = max(-args.steer_max, min(args.steer_max, err * args.steer_max)) * args.steer_sign
             if height < args.near_height:
                 if car:
-                    car.set_akm_steering_angle(int(steer), ctrl_car=True)
-                    car.set_car_run(1, args.speed)
+                    if drv["speed"] != args.speed:
+                        car.set_car_run(1, args.speed)   # 运动指令只在变速时发
+                        drv["speed"] = args.speed
+                    car.set_akm_steering_angle(int(steer), ctrl_car=True)  # 转向最后发
                 act = f"go steer={steer:+.0f}"
             elif car:                                   # 高度阈值连续两帧确认
                 car.set_akm_steering_angle(0)
                 car.set_car_run(0, 0)
+                drv["speed"] = None
                 act = "贴太近 → 停车"
             else:
                 act = f"(dry) steer={steer:+.0f}"

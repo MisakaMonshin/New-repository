@@ -9,7 +9,12 @@
 1. **电量**：`ssh car` → 读电池 raw（≥110 再演示；<105 先充电 10 分钟）；
 2. 车清空：`pkill -f rosmaster_main.py`（释放相机与串口）；
 3. 雷达预热：跑一次 `tools/lidar_smoke.py`，看到"单圈发布 ~100 点"即正常；
-4. 笔记本连车同网 WiFi（热点名/密码问同组，或连 `ROSMASTER`）。
+   **距离刻度**：纸箱放 1m 外，读数应 ≈1.0m；
+4. **转向体检**：`python3 tools/steer_sweep.py`（±45 满舵两边对称、回正轮正；
+   不对称 → `--find-middle` 调中位角）；
+5. **雷达方向标定**：纸箱放车正前 1m → `tools/lidar_polar12.py` 记扇区 → 得
+   `--angle-offset`；纸箱放车左侧，计障若出现在 R → 加 `--flip`；
+6. 笔记本连车同网 WiFi（热点名/密码问同组，或连 `ROSMASTER`）。
 
 ## 1. 基础项 2：远程访问（30 秒）
 - 演示：笔记本 SSH `ssh car` 登录、`ls ~/ZZZ`、VSCode Remote-SSH 打开车上文件；
@@ -35,9 +40,9 @@
 - **演示脚本**：让同学拿纸箱挡车前方 → 车转向绕开 → 移开纸箱 → 恢复直行；
 - 讲解要点：
   1. 自写 SLAMTEC A1 纯 Python 驱动（不经 ROS；官方协议帧 `A5 20`；DTR=False 起转；
-     实测 273 点/圈 ↔ 5Hz，与官方 5.5Hz/8K 采样口径一致——串口带宽决定有效采样）；
-  2. 分区计数判障（前 ±20°、左右 ±20~40°，0.55×1.5m 阈值）吸收厂家 ROS 方案参数，
-     独立实现；
+     2026-09-22 起逐位对照官方 SDK `sl_lidar_cmd.h` 解析，距离 Q2 定点/角度 15bit 已对齐）；
+  2. 分区计数判障（前 ±20°、左右 ±20~40°，0.55×1.5m 阈值、计数>10）厂家口径、独立实现；
+     绕行转向 ±35°（`--angular`，协议上限 45）；
   3. 安全设计：限时自停 + SIGTERM/SIGINT 双保险 + 近距急停。
 - 【雷达偏角标定：人站车正前 1m → `tools/lidar_polar12.py` → 看人出现的扇区 →
   patrol `--angle-offset <角度>`；若不标定，现场用纸箱实验自校验方向】
@@ -59,7 +64,8 @@
 | 车没电 | 先充电 15 分钟（安全：验收演示不能在低电量跑） |
 | WiFi 断 | 手机热点备用；车重启后 IP 可能变，`Get-NetNeighbor` 找 MAC |
 | 雷达无数据 | 先查电量；重插雷达 USB；跑 `lidar_smoke.py` 确认 |
-| 避障方向反 | `--steer-sign -1` |
+| 避障方向反 | 判障左右反 → `patrol --flip`；绕行方向反 → `--steer-sign -1` |
+| 转向不灵/只往一边转 | 先看电量；`steer_sweep.py --find-middle` 调中位角 |
 | 自启动占相机 | `sudo pkill -f rosmaster_main.py` |
 | 程序失控 | `pkill -f patrol.py/follow_person.py`；扩展板总断电（最后手段） |
 

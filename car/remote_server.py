@@ -21,7 +21,8 @@ from car import protocol as P  # noqa: E402
 from car.rosmaster import Rosmaster  # noqa: E402
 
 PORT = 9999
-LAST_STEER = {"on": False}
+STEER_DEG = P.AKM_STEER_MAX   # 左右打角幅度（±45 满舵）
+LAST_STEER = {"on": False, "deg": 0}
 
 
 def main() -> int:
@@ -37,17 +38,23 @@ def main() -> int:
     def handle(cmd: str) -> None:
         if cmd == "F":
             car.set_car_run(1, 25)
+            if LAST_STEER["on"]:
+                car.set_akm_steering_angle(LAST_STEER["deg"], ctrl_car=True)  # 防止运动指令覆盖转向
         elif cmd == "B":
             car.set_car_run(2, 25)
+            if LAST_STEER["on"]:
+                car.set_akm_steering_angle(LAST_STEER["deg"], ctrl_car=True)
         elif cmd == "S":
             car.set_car_run(0, 0)
             car.set_akm_steering_angle(0)
         elif cmd == "L":
             LAST_STEER["on"] = True
-            car.set_akm_steering_angle(-20)
+            LAST_STEER["deg"] = -STEER_DEG
+            car.set_akm_steering_angle(-STEER_DEG)   # 协议 ±45 满舵（此前 ±20 太小不灵敏）
         elif cmd == "R":
             LAST_STEER["on"] = True
-            car.set_akm_steering_angle(20)
+            LAST_STEER["deg"] = STEER_DEG
+            car.set_akm_steering_angle(STEER_DEG)
         elif cmd == "C":
             car.set_akm_steering_angle(0)
             LAST_STEER["on"] = False

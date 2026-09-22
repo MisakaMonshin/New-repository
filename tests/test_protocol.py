@@ -97,11 +97,19 @@ def test_parse_report_encoder():
 
 
 def test_parse_report_attitude():
-    data = struct.pack("<hhh", 12345, -6789, 9000)
+    data = struct.pack("<hhh", 12345, -6789, 9000)   # 协议 xlsx 0x0C 顺序：YAW, ROLL, PITCH
     rep = P.parse_report(P.FUNC_REPORT_IMU_ATT, data)
     assert rep["type"] == "attitude"
-    assert abs(rep["roll"] - 1.2345) < 1e-9
-    assert abs(rep["yaw"] - 0.9) < 1e-9
+    assert abs(rep["yaw"] - 1.2345) < 1e-9
+    assert abs(rep["roll"] + 0.6789) < 1e-9
+    assert abs(rep["pitch"] - 0.9) < 1e-9
+
+
+def test_akm_steer_clamped_to_45():
+    f = P.decode(P.cmd_akm_steer(60))
+    assert f.data[1] == 45
+    f = P.decode(P.cmd_akm_steer(-60))
+    assert f.data[1] == (-45) & 0xFF
 
 
 def test_parse_report_speed():
