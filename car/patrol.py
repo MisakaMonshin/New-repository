@@ -64,7 +64,7 @@ def main() -> int:
 
     def counts(pts):
         """deg 约定：0=车头，正值=顺时针（车右侧），(-180,180]。angle-offset 补偿安装偏角。"""
-        front = left = right = 0
+        front = left = right = close = 0
         for a, d in pts:
             deg = (math.degrees(a) + 180.0) % 360.0 - 180.0
             if args.flip:
@@ -74,6 +74,8 @@ def main() -> int:
                 deg -= 360.0
             elif deg <= -180.0:
                 deg += 360.0
+            if abs(deg) <= 70 and d < 0.25:
+                close += 1                           # 急停脱险环计数
             if d >= thresh:
                 continue
             if abs(deg) <= half:
@@ -82,7 +84,7 @@ def main() -> int:
                 right += 1
             elif -hi <= deg < -lo:      # 头左带 → 左区
                 left += 1
-        return front, left, right
+        return front, left, right, close
 
     QUIT = False
     signal.signal(signal.SIGTERM, lambda *_: globals().__setitem__("QUIT", True))
@@ -90,13 +92,15 @@ def main() -> int:
 
     lidar = LidarA1(LidarA1.find_port() or "/dev/rplidar")
     lidar.start()
-    car = None if args.dry else Rosmaster(port=args.port, car_type=P.CARTYPE_R2)
+    car = None if args.dry else Rosmaster(port=args.port, car_type=P.CARTYPE_X3)
     if car:
         car.start_receive()
-        car.set_car_type(P.CARTYPE_R2)
+        car.set_car_type(P.CARTYPE_X3)
 
     deadline = time.time() + args.seconds if args.seconds > 0 else None
-    drv = {"speed": None}
+    HOLD = {"dir": 0, "until": 0.0}    # 绕行方向保持 1.5s（防左右摇摆：摇摆净转角≈0=直怼目标）
+    STUCK = {"since": 0.0}             # 前方持续堵起点
+    ESC = {"on": False, "until": 0.0}  # 倒车脱困状态
     print(f"[patrol] thresh={thresh:.2f}m 区半角={args.sector_deg}° 计数>{args.warn_count} 触发"
           f" 绕行角≤{args.angular:.0f}° flip={args.flip} offset={args.angle_offset:.0f}°", flush=True)
     try:
@@ -105,14 +109,31 @@ def main() -> int:
             pts = lidar.latest_frame()
             if len(pts) < 60:
                 continue
-            front, left, right = counts(pts)
+            front, left, right, close = counts(pts)
             warn_f = front > args.warn_count
             warn_l = left > args.warn_count
             warn_r = right > args.warn_count
+
+            # 急停脱险环（最高优先）：±70° 内 <0.25m 近障 → 倒车+甩头，贴身前脱离
+            if close >= 3:
+                if car:
+                    car.drive_arc(-max(10, args.speed // 2), (HOLD["dir"] or 1) * args.angular)
+                print(f"近障 {close} 点(<0.25m) → 急停倒车脱险", flush=True)
+                HOLD["dir"] = 0
+                STUCK["since"] = time.time()
+                time.sleep(0.05)
+                continue
             steer = 0
-            # 我们约定：阿克曼转向角 负=左、正=右（与官方协议一致）
+            rev = False
+            # 转向约定：负=左、正=右（X3 差速旋转；现场反向用 --steer-sign 翻转）
             if warn_f and warn_l and warn_r:
-                steer, act = args.angular, "前+左+右 全堵 → 右转"
+                # 三面堵：向障碍计数少侧坚决绕；两侧相当 → 倒车改道（不抖着猜）
+                if left < right:
+                    steer, act = -args.angular, f"全堵 → 左绕（L{left}<R{right}）"
+                elif right < left:
+                    steer, act = args.angular, f"全堵 → 右绕（R{right}<L{left}）"
+                else:
+                    rev, act = True, "全堵且两侧相当 → 倒车改道"
             elif warn_f and not warn_l and warn_r:
                 steer, act = -args.angular, "前+右 堵 → 左转"
             elif warn_f and warn_l and not warn_r:
@@ -127,12 +148,53 @@ def main() -> int:
                 steer, act = -args.angular, "右侧近 → 微左转"
             else:
                 steer, act = 0, "畅通 → 直行"
+
+            now = time.time()
+            if rev:                                   # 三面堵且两侧相当：倒车改道
+                if car:
+                    car.drive_arc(-max(10, args.speed // 2), 0)
+                print(f"计障 F{front} L{left} R{right} | {act}", flush=True)
+                HOLD["dir"] = 0
+                STUCK["since"] = 0.0
+                time.sleep(0.05)
+                continue
+            if not warn_f:
+                HOLD["dir"] = 0
+                STUCK["since"] = 0.0
+                ESC["on"] = False
+            elif not STUCK["since"]:
+                STUCK["since"] = now
+
+            # 卡住脱困：前方持续堵 >4s → 倒车+反打 0.8s（防怼着障碍硬磨）
+            if warn_f and STUCK["since"] and now - STUCK["since"] > 4.0:
+                if not ESC["on"]:
+                    ESC["on"], ESC["until"] = True, now + 0.8
+                if now < ESC["until"]:
+                    if car:
+                        car.drive_arc(-max(10, args.speed // 2), (HOLD["dir"] or 1) * args.angular)
+                    print(f"计障 F{front} L{left} R{right} | 卡住 → 倒车脱困", flush=True)
+                    time.sleep(0.05)
+                    continue
+                ESC["on"] = False
+                STUCK["since"] = now
+                HOLD["dir"] = 0
+
+            # 决策保持 1.5s：保持原绕行方向防摇摆；但避让侧出现障碍→立即换向（防绕进桌边）
+            if steer != 0:
+                hold_side_blocked = (HOLD["dir"] < 0 and warn_l) or (HOLD["dir"] > 0 and warn_r)
+                if (HOLD["dir"] and now < HOLD["until"] and steer * HOLD["dir"] < 0
+                        and not hold_side_blocked):
+                    steer = HOLD["dir"] * abs(steer)
+                    act = f"保持原绕行方向（防摇摆）{steer:+.0f}°"
+                else:
+                    if hold_side_blocked and HOLD["dir"] and steer * HOLD["dir"] < 0:
+                        act += "（避让侧出现障碍→立即换向）"
+                    HOLD["dir"] = 1 if steer > 0 else -1
+                    HOLD["until"] = now + (2.5 if "全堵" in act else 1.5)   # 全堵绕行更坚决
+
             if car:
                 want = args.speed if abs(steer) < 1 else max(10, args.speed // 2)
-                if want != drv["speed"]:
-                    car.set_car_run(1, want)      # 运动指令只在变速时发，避免覆盖转向
-                    drv["speed"] = want
-                car.set_akm_steering_angle(int(steer * args.steer_sign), ctrl_car=True)  # 转向最后发
+                car.drive_arc(want, steer * args.steer_sign)   # X3 差速：单条 0x12 行进+转向
             f, l, r = "--", "--", "--"
             if front:
                 f = str(front)

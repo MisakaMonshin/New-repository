@@ -31,10 +31,12 @@ class Rosmaster:
         打印收发帧。
     """
 
-    def __init__(self, port: str = "/dev/myserial", car_type: int = P.CARTYPE_R2,
-                 baudrate: int = 115200, delay: float = 0.002, debug: bool = False):
+    def __init__(self, port: str = "/dev/myserial", car_type: int = P.CARTYPE_X3,
+                 baudrate: int = 115200, delay: float = 0.002, debug: bool = False,
+                 turn_rate: float = 1.2):
         self.ser = serial.Serial(port, baudrate, timeout=0.05)
         self.car_type = car_type
+        self.turn_rate = turn_rate   # steer=±45 时对应的 vz(rad/s)，X3 差速转向强度
         self.delay = delay
         self.debug = debug
         self._rx: Dict[str, object] = {}
@@ -95,8 +97,9 @@ class Rosmaster:
                     self._rx[rep["type"]] = rep
 
     # ------------------------------------------------------------ 配置
-    def set_car_type(self, car_type: int = P.CARTYPE_R2, forever: bool = True) -> None:
-        self._write(P.cmd_car_type(car_type, forever))
+    def set_car_type(self, car_type: int = P.CARTYPE_X3) -> None:
+        """设置车型（0x15，验证码 0x5F 固定，写 Flash）。"""
+        self._write(P.cmd_car_type(car_type))
 
     def set_auto_report(self, enable: bool, forever: bool = False) -> None:
         self._write(P.cmd_auto_report(enable, forever))
@@ -113,8 +116,27 @@ class Rosmaster:
         self._write(P.cmd_car_run(state, speed, self.car_type, adjust))
 
     def set_car_motion(self, vx: float, vy: float, vz: float) -> None:
-        """连续运动（编码器闭环）：R2 vx±1.8, vy±0.045, vz±3。"""
+        """连续运动（编码器闭环）：0x12 vx/vy/vz（X3 三轴独立）。"""
         self._write(P.cmd_motion(vx, vy, vz, self.car_type))
+
+    # ------------------------------------------------------------ X3 麦轮运动
+    def drive_arc(self, speed: int, steer: float = 0.0) -> None:
+        """差速行进（单条 0x12）：speed ±100 → vx(m/s)；steer ±45 → vz（负=左、正=右）。"""
+        s = max(-100, min(100, int(speed)))
+        vx = (s / 100.0) * P.X3_VX_LIMIT
+        vz = max(-P.X3_VZ_LIMIT, min(P.X3_VZ_LIMIT, steer / 45.0 * self.turn_rate))
+        self.set_car_motion(vx, 0.0, vz)
+
+    def rotate(self, steer: float) -> None:
+        """原地旋转：steer ±45 → vz（负=左、正=右）。"""
+        vz = max(-P.X3_VZ_LIMIT, min(P.X3_VZ_LIMIT, steer / 45.0 * self.turn_rate))
+        self.set_car_motion(0.0, 0.0, vz)
+
+    def strafe(self, speed: int) -> None:
+        """麦轮横移（X3 专属）：speed 正=右移、负=左移。"""
+        s = max(-100, min(100, int(speed)))
+        vy = (s / 100.0) * P.X3_VY_LIMIT
+        self.set_car_motion(0.0, vy, 0.0)
 
     def set_akm_default_angle(self, angle: int, forever: bool = False) -> None:
         self._write(P.cmd_akm_default_angle(angle, forever=forever))
@@ -146,6 +168,9 @@ class Rosmaster:
         return s.get("vx", 0.0), s.get("vy", 0.0), s.get("vz", 0.0)
 
     def get_motor_encoder(self):
+        """四槽编码器累计脉冲。注意：09-22 曾测得 M2/M4 活跃、M1/M3 跳变——
+        那是 X3 车体被强制 R2 模式只驱动两轮造成的拖曳假象；车型=X3 四轮驱动后
+        四槽应均有效，闭环前先跑 tools/motor_census.py 复测通道↔轮位映射。"""
         e = self.read("encoder", {})
         return e.get("m1", 0), e.get("m2", 0), e.get("m3", 0), e.get("m4", 0)
 

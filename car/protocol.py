@@ -57,6 +57,7 @@ FUNC_AKM_STEER_ANGLE = 0x31  # 阿克曼转向角 [id(|0x80=同时调电机), an
 
 # 阿克曼语义（官方 APP 协议"阿克曼配置"节）：中位角=前轮竖直向前时的舵机角，
 # 60..120，临时修改断电失效（forever=0x5F 才写 Flash）；偏角 ±45，左负右正。
+# ⚠️ 0x30/0x31 为 R2 车型专用；实车 X3（麦轮四驱）用差速转向（0x12 vx/vy/vz），保留仅为协议完整。
 AKM_MIDDLE_MIN, AKM_MIDDLE_MAX = 60, 120
 AKM_STEER_MAX = 45
 
@@ -70,10 +71,15 @@ CARTYPE_X3_PLUS = 0x02
 CARTYPE_X1 = 0x04
 CARTYPE_R2 = 0x05
 
-# R2 阿克曼连续运动限幅
+# R2 阿克曼连续运动限幅（R2 车型专用；实车为 X3，见下）
 R2_VX_LIMIT = 1.8
 R2_VY_LIMIT = 0.045
 R2_VZ_LIMIT = 3.0
+
+# X3 麦轮四驱（2026-09-23 确认实车）：三轴独立，可横移；限幅按协议 xlsx 口径
+X3_VX_LIMIT = 1.0
+X3_VY_LIMIT = 1.0
+X3_VZ_LIMIT = 5.0
 
 
 def length_of(data_len: int) -> int:
@@ -124,8 +130,10 @@ def cmd_pid(kp: float, ki: float, kd: float, car_type: int = CARTYPE_R2,
     return build(func, struct.pack("<hhhB", int(kp * 1000), int(ki * 1000), int(kd * 1000), state))
 
 
-def cmd_car_type(car_type: int = CARTYPE_R2, forever: bool = True) -> bytes:
-    return build(FUNC_SET_CAR_TYPE, bytes([car_type & 0xFF, 0x5F if forever else 0x00]))
+def cmd_car_type(car_type: int = CARTYPE_X3) -> bytes:
+    """设置车型（0x15，写 Flash）。第二字节是协议规定的**验证码 0x5F**——
+    不是"永久"标志（0x00 会被固件静默拒绝，2026-09-23 实测回读不变）。"""
+    return build(FUNC_SET_CAR_TYPE, bytes([car_type & 0xFF, 0x5F]))
 
 
 def cmd_akm_default_angle(angle: int, servo_id: int = 1, forever: bool = False) -> bytes:
@@ -247,8 +255,9 @@ def parse_report(func: int, data: bytes) -> dict:
             "mag": (g[6] * ratio, g[7] * ratio, g[8] * ratio),
         }
     if func == FUNC_REPORT_IMU_ATT:
-        # 协议 xlsx 0x0C 字节序：YAW, ROLL, PITCH（弧度 ×10000）
-        yaw, roll, pitch = struct.unpack("<hhh", data[:6])
+        # 实测定案（2026-09-23）：字段序 ROLL, PITCH, YAW（弧度 ×10000）。
+        # xlsx 表头写"YAW,ROLL,PITCH"系误导——转车实测第 3 字段随旋转变化（=yaw）。
+        roll, pitch, yaw = struct.unpack("<hhh", data[:6])
         return {"type": "attitude", "roll": roll / 10000.0,
                 "pitch": pitch / 10000.0, "yaw": yaw / 10000.0}
     if func == FUNC_REPORT_ENCODER:
@@ -257,6 +266,11 @@ def parse_report(func: int, data: bytes) -> dict:
     if func == FUNC_VERSION:
         return {"type": "version", "high": data[0], "low": data[1],
                 "version": data[0] + data[1] / 10.0}
+    if func in (FUNC_SET_MOTOR_PID, FUNC_SET_YAW_PID) and len(data) >= 7 and data[0] == 0x01:
+        # xlsx"返回当前的PID参数"：确认字节 0x01 + P/I/D（×1000，小端 int16）
+        kp, ki, kd = struct.unpack("<hhh", data[1:7])
+        return {"type": "motor_pid" if func == FUNC_SET_MOTOR_PID else "yaw_pid",
+                "kp": kp / 1000.0, "ki": ki / 1000.0, "kd": kd / 1000.0}
     if func == FUNC_AKM_DEF_ANGLE:
         return {"type": "akm_default_angle", "id": data[0], "angle": data[1]}
     if func == FUNC_SET_CAR_TYPE:

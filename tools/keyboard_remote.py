@@ -3,7 +3,7 @@
 
 用法::
 
-    .\.venv\Scripts\python.exe tools\keyboard_remote.py --host 192.168.1.99
+    ./.venv/Scripts/python.exe tools/keyboard_remote.py --host 192.168.1.99
 
 按键：W 前进  S 后退  A/D 左右转向  X/空格 停车+回正  F 看遥测  Q 安全退出
 """
@@ -16,7 +16,7 @@ import time
 
 import msvcrt
 
-HELP = "W前进 B/A/D转向 X停 F遥测 Q退出"
+HELP = "W前进 S后退 A/D原地转向 J/K横移 X停 F遥测 Q退出"
 
 
 def main() -> int:
@@ -47,6 +47,10 @@ def main() -> int:
                 send("L", "左转")
             elif ch == "d":
                 send("R", "右转")
+            elif ch == "j":
+                send("J", "横移左")
+            elif ch == "k":
+                send("K", "横移右")
             elif ch == "c":
                 send("C", "回正")
             elif ch == "f":

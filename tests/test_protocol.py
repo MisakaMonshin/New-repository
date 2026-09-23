@@ -23,8 +23,10 @@ def test_motor_vector():
 
 
 def test_car_type_vector():
-    frame = P.cmd_car_type(P.CARTYPE_R2, forever=True)
+    frame = P.cmd_car_type(P.CARTYPE_R2)
     assert frame == bytes([0xFF, 0xFC, 0x05, 0x15, 0x05, 0x5F, 0x7E]), frame.hex(" ")
+    x3 = P.cmd_car_type(P.CARTYPE_X3)      # 0x15 第二字节是验证码 0x5F，永远如此
+    assert x3 == bytes([0xFF, 0xFC, 0x05, 0x15, 0x01, 0x5F, 0x7A]), x3.hex(" ")
 
 
 def test_akm_steer_vector():
@@ -97,12 +99,13 @@ def test_parse_report_encoder():
 
 
 def test_parse_report_attitude():
-    data = struct.pack("<hhh", 12345, -6789, 9000)   # 协议 xlsx 0x0C 顺序：YAW, ROLL, PITCH
+    # 实测定案：字段序 ROLL, PITCH, YAW（xlsx 表头误导，勿信）
+    data = struct.pack("<hhh", 12345, -6789, 9000)
     rep = P.parse_report(P.FUNC_REPORT_IMU_ATT, data)
     assert rep["type"] == "attitude"
-    assert abs(rep["yaw"] - 1.2345) < 1e-9
-    assert abs(rep["roll"] + 0.6789) < 1e-9
-    assert abs(rep["pitch"] - 0.9) < 1e-9
+    assert abs(rep["roll"] - 1.2345) < 1e-9
+    assert abs(rep["pitch"] + 0.6789) < 1e-9
+    assert abs(rep["yaw"] - 0.9) < 1e-9
 
 
 def test_akm_steer_clamped_to_45():
@@ -110,6 +113,13 @@ def test_akm_steer_clamped_to_45():
     assert f.data[1] == 45
     f = P.decode(P.cmd_akm_steer(-60))
     assert f.data[1] == (-45) & 0xFF
+
+
+def test_parse_report_pid():
+    data = struct.pack("<Bhhh", 0x01, 1500, 200, 10)   # 确认字节 + P/I/D(×1000)
+    rep = P.parse_report(P.FUNC_SET_MOTOR_PID, data)
+    assert rep["type"] == "motor_pid"
+    assert abs(rep["kp"] - 1.5) < 1e-9 and abs(rep["ki"] - 0.2) < 1e-9
 
 
 def test_parse_report_speed():

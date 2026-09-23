@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """车端 UDP 遥控服务（自写，加分项配套）。
 
-监听 UDP 9999，收到单字符指令驱动底盘：
-  F 前进 / B 后退 / S 停车 / L 左转角 / R 右转角 / C 转向回正 /
-  A 加速(+速度值走帧模式) / D 打印遥测
+监听 UDP 9999，收到单字符指令驱动底盘（X3 麦轮差速）：
+  F 前进 / B 后退 / S 停车 / L 原地左转 / R 原地右转 /
+  J 横移左 / K 横移右（麦轮专属）/ C 回正停车 / D 打印遥测
 以 ``nohup`` 常驻亦可：
 
     cd ~/ZZZ && nohup python3 car/remote_server.py >/tmp/remote.log 2>&1 &
@@ -21,14 +21,14 @@ from car import protocol as P  # noqa: E402
 from car.rosmaster import Rosmaster  # noqa: E402
 
 PORT = 9999
-STEER_DEG = P.AKM_STEER_MAX   # 左右打角幅度（±45 满舵）
-LAST_STEER = {"on": False, "deg": 0}
+STEER_DEG = P.AKM_STEER_MAX   # 左右转向强度（±45）
+LAST_STEER = {"deg": 0.0}
 
 
 def main() -> int:
-    car = Rosmaster(port="/dev/myserial", car_type=P.CARTYPE_R2)
+    car = Rosmaster(port="/dev/myserial", car_type=P.CARTYPE_X3)
     car.start_receive()
-    car.set_car_type(P.CARTYPE_R2)
+    car.set_car_type(P.CARTYPE_X3)
     car.set_auto_report(True)
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -37,27 +37,25 @@ def main() -> int:
 
     def handle(cmd: str) -> None:
         if cmd == "F":
-            car.set_car_run(1, 25)
-            if LAST_STEER["on"]:
-                car.set_akm_steering_angle(LAST_STEER["deg"], ctrl_car=True)  # 防止运动指令覆盖转向
+            car.drive_arc(25, LAST_STEER["deg"])
         elif cmd == "B":
-            car.set_car_run(2, 25)
-            if LAST_STEER["on"]:
-                car.set_akm_steering_angle(LAST_STEER["deg"], ctrl_car=True)
+            car.drive_arc(-25, LAST_STEER["deg"])
         elif cmd == "S":
-            car.set_car_run(0, 0)
-            car.set_akm_steering_angle(0)
+            LAST_STEER["deg"] = 0
+            car.stop_motion()
         elif cmd == "L":
-            LAST_STEER["on"] = True
             LAST_STEER["deg"] = -STEER_DEG
-            car.set_akm_steering_angle(-STEER_DEG)   # 协议 ±45 满舵（此前 ±20 太小不灵敏）
+            car.rotate(LAST_STEER["deg"])      # 原地左转（持续到下一条指令）
         elif cmd == "R":
-            LAST_STEER["on"] = True
             LAST_STEER["deg"] = STEER_DEG
-            car.set_akm_steering_angle(STEER_DEG)
+            car.rotate(LAST_STEER["deg"])      # 原地右转
+        elif cmd == "J":
+            car.strafe(-30)                    # 麦轮横移：左（X3 专属，创新点演示）
+        elif cmd == "K":
+            car.strafe(30)                     # 麦轮横移：右
         elif cmd == "C":
-            car.set_akm_steering_angle(0)
-            LAST_STEER["on"] = False
+            LAST_STEER["deg"] = 0
+            car.stop_motion()
         elif cmd == "D":
             car.get_version()
             print(f"[remote] vx,vy,vz={car.get_motion_data()} batt={car.get_battery_voltage()} "

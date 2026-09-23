@@ -15,15 +15,18 @@ lidar.start()
 time.sleep(2.0)
 frame = lidar.latest_frame()
 print("点数:", len(frame))
-# 12 个 30° 扇区：0° 起（我们的坐标约定：deg∈(-180,180]，0=驱动解析的零点）
-bins = [None] * 12
+# 12 个 30° 扇区：每格列出全部回波距离（车体近距回波会掩盖远处目标，只报 min 不够）
+bins = [[] for _ in range(12)]
 for a, d in frame:
     deg = (math.degrees(a) + 180) % 360 - 180
     idx = int((deg + 180) // 30) % 12          # 0..11，0 表示 -180..-150（左后）
-    bins[idx] = d if bins[idx] is None else min(bins[idx], d)
+    bins[idx].append(d)
 labels = ["-150~-180", "-120~-150", "-90~-120", "-60~-90", "-30~-60", "0~-30",
           "0~30", "30~60", "60~90", "90~120", "120~150", "150~180"]
-for i, d in enumerate(bins):
-    s = "--" if d is None else f"{d:.2f}m"
-    print(f"扇区 {labels[i]:>10}: {s}")
+for i, ds in enumerate(bins):
+    if not ds:
+        print(f"扇区 {labels[i]:>10}: --")
+    else:
+        vals = ",".join(f"{d:.2f}" for d in sorted(ds))
+        print(f"扇区 {labels[i]:>10}: [{vals}]")
 lidar.stop()
