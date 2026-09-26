@@ -155,6 +155,15 @@ class Rosmaster:
     def beep(self, on_time_ms: int = 1) -> None:
         self._write(P.cmd_beep(on_time_ms))
 
+    # ------------------------------------------------------------ 灯光
+    def set_rgb(self, r: int, g: int, b: int, led_id: int = 0xFF) -> None:
+        """彩色灯带（0x05）：led_id=0xFF 全部灯珠；开灯 (255,255,255)、关灯 (0,0,0)。"""
+        self._write(P.cmd_rgb(r, g, b, led_id))
+
+    def rgb_effect(self, effect: int, speed: int = 0xFF, parm: int = 0xFF) -> None:
+        """灯带特效（0x06）：effect 0-6。"""
+        self._write(P.cmd_rgb_effect(effect, speed, parm))
+
     # ------------------------------------------------------------ 读取缓存
     def read(self, key: str, default=None):
         with self._lock:

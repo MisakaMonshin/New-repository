@@ -40,6 +40,13 @@ PAGE = """<!doctype html><meta charset=utf-8>
  td.v{text-align:right;font-family:Consolas,monospace;color:#38bdf8}
  #scan{width:100%;aspect-ratio:1/1;max-height:46vh;display:block;margin:auto}
  .wide{grid-column:1/2 / span 2}
+ @media (max-width:700px){
+   .grid{grid-template-columns:1fr}
+   .wide{grid-column:auto}
+   button{padding:16px 6px;font-size:17px}
+   header{font-size:15px;padding:8px 12px}
+   #scan{max-height:60vh}
+ }
 </style>
 <header>ROSMASTER X3 智能小车 · 实时数据面板（自研轻量栈）</header>
 <div class=grid>
@@ -51,6 +58,16 @@ PAGE = """<!doctype html><meta charset=utf-8>
     <button onclick="cmd('L')">⟲ 左转</button><button class=stop onclick="cmd('X')">■ 停</button><button onclick="cmd('R')">⟳ 右转</button>
     <span></span><button onclick="cmd('B')">▼ 后退</button><span></span>
     <button onclick="cmd('J')">⇤ 横移左</button><span></span><button onclick="cmd('K')">⇥ 横移右</button>
+   </div>
+   <h3 style="margin-top:10px">拍照回传（点一下：车上留档 + 下载到本机）</h3>
+   <button onclick="snap()" style="width:100%">📷 拍照</button>
+   <img id=snap alt="" style="margin-top:8px;display:none">
+   <h3 style="margin-top:10px">灯光控制</h3>
+   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">
+    <button onclick="light('on')">💡 开</button>
+    <button onclick="light('off')">🌑 关</button>
+    <button onclick="light('red')">红</button>
+    <button onclick="light('blue')">蓝</button>
    </div>
    <h3 style="margin-top:10px">演示程序（限时自停；启动后人退车头 1m）</h3>
    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
@@ -78,6 +95,14 @@ function draw(pts){C.width=C.clientWidth;C.height=C.clientWidth;
 async function cmd(c){try{await fetch('/api/cmd?c='+c)}catch(e){}}
 async function run(p){if(confirm('启动演示程序？人请退到车头 1m 外')){await fetch('/api/run?prog='+p)}}
 async function stopRun(){await fetch('/api/stop')}
+async function light(v){await fetch('/api/light?v='+v)}
+async function snap(){
+ try{const r=await fetch('/api/snap');const b=await r.blob();
+  const url=URL.createObjectURL(b);
+  const im=document.getElementById('snap');im.src=url;im.style.display='block';
+  const a=document.createElement('a');
+  a.href=url;a.download='car_snap_'+Date.now()+'.jpg';a.click();
+ }catch(e){alert('拍照失败：相机不可用？')}}
 async function tick(){
  try{const r=await fetch('/api/status');const j=await r.json();
   const rows=[['固件版本',j.version],['车型',j.cartype],['电池',j.battery],
@@ -94,30 +119,65 @@ setInterval(tick,500);tick();
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="小车数据面板（验收展示）")
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=8082, help="默认 8082（8080 常被同学 ROS 节点占用，会自动顺延）")
     args = ap.parse_args()
 
     state = {"frame": None, "cam": "不可用", "serial": "占用中/不可用", "tel": {},
              "run": None, "proc": None, "logfile": None}
     ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    # 相机
-    cap = cv2.VideoCapture("/dev/video0", cv2.CAP_V4L2)
-    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    if cap.isOpened():
-        state["cam"] = "在线"
-        def grab():
-            while True:
-                ok, f = cap.read()
-                if ok:
-                    state["frame"] = f
-                else:
-                    time.sleep(0.05)
-        threading.Thread(target=grab, daemon=True).start()
-    else:
-        print("相机不可用（面板其余部分照常）", flush=True)
+    # 相机（可让位：演示程序运行期间自动释放，结束后自动收回）
+    cam = {"cap": None, "enabled": True}
+
+    def cam_open():
+        c = cv2.VideoCapture("/dev/video0", cv2.CAP_V4L2)
+        c.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        c.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        c.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        if c.isOpened():
+            for _ in range(8):
+                c.read()
+            return c
+        c.release()
+        return None
+
+    def cam_grab():
+        fails = 0
+        while True:
+            if not cam["enabled"]:
+                if cam["cap"] is not None:
+                    cam["cap"].release()
+                    cam["cap"] = None
+                state["cam"] = "已让位（演示程序占用）"
+                time.sleep(0.3)
+                continue
+            if cam["cap"] is None:
+                cam["cap"] = cam_open()
+                state["frame"] = None
+                fails = 0
+                if cam["cap"] is None:
+                    state["cam"] = "不可用"
+                    time.sleep(2)
+                    continue
+                state["cam"] = "在线"
+            ok, f = cam["cap"].read()
+            if ok:
+                state["frame"] = f
+                state["frame_ts"] = time.time()
+                fails = 0
+            else:
+                fails += 1
+                if fails >= 20:                      # ~1s 连续读失败 = 句柄半死 → 释放重开
+                    try:
+                        cam["cap"].release()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    cam["cap"] = None
+                    state["cam"] = "重连中…"
+                    fails = 0
+                time.sleep(0.05)
+
+    threading.Thread(target=cam_grab, daemon=True).start()
 
     # 雷达
     lidar = None
@@ -195,18 +255,19 @@ def main() -> int:
                         if f is None:
                             time.sleep(0.1)
                             continue
-                        ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                        ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 72])
                         if ok:
                             n += 1
                             self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n")
                             self.wfile.write(jpg.tobytes())
                             self.wfile.write(b"\r\n")
-                        time.sleep(0.07)
+                        time.sleep(0.10)
                 except (BrokenPipeError, ConnectionResetError):
                     return
             elif self.path == "/api/status":
                 if state.get("run") and state.get("proc") and state["proc"].poll() is not None:
                     state["run"] = None                      # 演示程序自然结束
+                    cam["enabled"] = True                    # 收回相机
                 tel = dict(state["tel"])
                 tail = ""
                 if state.get("logfile") and os.path.exists(state["logfile"]):
@@ -214,7 +275,8 @@ def main() -> int:
                         tail = "".join(f.readlines()[-8:])
                 tel.update({"cam": state["cam"], "serial": state["serial"],
                             "lidar_n": len(lidar.latest_frame()) if lidar else 0,
-                            "run": state.get("run") or "", "log": tail})
+                            "run": state.get("run") or "", "log": tail,
+                            "cam_age": round(time.time() - state.get("frame_ts", 0), 1)})
                 self._json(tel)
             elif self.path.startswith("/api/cmd"):
                 c = self.path[-1:].upper()
@@ -239,6 +301,35 @@ def main() -> int:
                         state["steer"] = 0.0
                         car.stop_motion()
                 self._json({"ok": car is not None, "cmd": c})
+            elif self.path == "/api/snap":
+                f = state.get("frame")
+                if f is None:
+                    self._json({"ok": False, "err": "相机不可用"})
+                    return
+                ok, jpg = cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                if not ok:
+                    self._json({"ok": False, "err": "编码失败"})
+                    return
+                snapdir = os.path.join(ROOT, "data", "snaps")
+                os.makedirs(snapdir, exist_ok=True)
+                fname = "snap_" + time.strftime("%Y%m%d_%H%M%S") + ".jpg"
+                with open(os.path.join(snapdir, fname), "wb") as fp:
+                    fp.write(jpg.tobytes())
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.end_headers()
+                self.wfile.write(jpg.tobytes())
+            elif self.path.startswith("/api/light"):
+                v = self.path.split("v=")[-1].split("&")[0] if "v=" in self.path else ""
+                car = state.get("car")
+                colors = {"on": (255, 255, 255), "off": (0, 0, 0), "red": (255, 0, 0),
+                          "green": (0, 255, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0)}
+                ok = False
+                if car is not None and v in colors:
+                    car.set_rgb(*colors[v])
+                    ok = True
+                self._json({"ok": ok, "v": v})
             elif self.path.startswith("/api/run"):
                 prog = self.path.split("prog=")[-1].split("&")[0] if "prog=" in self.path else ""
                 presets = {
@@ -249,6 +340,8 @@ def main() -> int:
                 cmdv = presets.get(prog)
                 ok = False
                 if cmdv and state.get("run") is None:
+                    cam["enabled"] = False                 # 让出相机给演示程序
+                    time.sleep(0.5)
                     state["run"] = prog
                     state["logfile"] = "/tmp/demo_run.log"
                     with open(state["logfile"], "wb") as lf:
@@ -263,7 +356,15 @@ def main() -> int:
                 os.system("pkill -f '[p]atrol.py'; pkill -f '[f]ollow_light.py';"
                           " pkill -f '[f]ollow_person.py'")
                 state["run"] = None
+                cam["enabled"] = True                      # 收回相机
                 self._json({"ok": True})
+            elif self.path.startswith("/api/cam"):
+                to = self.path.split("to=")[-1].split("&")[0] if "to=" in self.path else ""
+                if to == "child":
+                    cam["enabled"] = False
+                elif to == "panel":
+                    cam["enabled"] = True
+                self._json({"ok": True, "cam_enabled": cam["enabled"]})
             elif self.path == "/api/scan":
                 pts = []
                 if lidar:
@@ -281,7 +382,17 @@ def main() -> int:
             self.end_headers()
             self.wfile.write(body)
 
-    srv = ThreadingHTTPServer(("0.0.0.0", args.port), H)
+    srv = None
+    for p in range(args.port, args.port + 5):        # 端口被占自动顺延
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", p), H)
+            args.port = p
+            break
+        except OSError:
+            print(f"端口 {p} 被占用，试下一个…", flush=True)
+    if srv is None:
+        print("8082-8086 全部被占用，放弃")
+        return 2
     print(f"[web_view] 数据面板就绪：PC 浏览器打开 http://192.168.1.99:{args.port}", flush=True)
     try:
         srv.serve_forever()
@@ -290,7 +401,8 @@ def main() -> int:
     finally:
         if lidar:
             lidar.stop()
-        cap.release()
+        if cam.get("cap") is not None:
+            cam["cap"].release()
     return 0
 
 

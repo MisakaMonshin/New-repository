@@ -101,6 +101,7 @@ def main() -> int:
     HOLD = {"dir": 0, "until": 0.0}    # 绕行方向保持 1.5s（防左右摇摆：摇摆净转角≈0=直怼目标）
     STUCK = {"since": 0.0}             # 前方持续堵起点
     ESC = {"on": False, "until": 0.0}  # 倒车脱困状态
+    AVOID = {"dir": 0, "until": 0.0}   # 失败方向记忆：脱困后 6s 内不再往刚撞过的方向绕
     print(f"[patrol] thresh={thresh:.2f}m 区半角={args.sector_deg}° 计数>{args.warn_count} 触发"
           f" 绕行角≤{args.angular:.0f}° flip={args.flip} offset={args.angle_offset:.0f}°", flush=True)
     try:
@@ -168,7 +169,9 @@ def main() -> int:
             # 卡住脱困：前方持续堵 >4s → 倒车+反打 0.8s（防怼着障碍硬磨）
             if warn_f and STUCK["since"] and now - STUCK["since"] > 4.0:
                 if not ESC["on"]:
-                    ESC["on"], ESC["until"] = True, now + 0.8
+                    ESC["on"], ESC["until"] = True, now + 1.0
+                    AVOID["dir"] = HOLD["dir"] or 1     # 记录失败方向
+                    AVOID["until"] = now + 6.0
                 if now < ESC["until"]:
                     if car:
                         car.drive_arc(-max(10, args.speed // 2), (HOLD["dir"] or 1) * args.angular)
@@ -190,7 +193,14 @@ def main() -> int:
                     if hold_side_blocked and HOLD["dir"] and steer * HOLD["dir"] < 0:
                         act += "（避让侧出现障碍→立即换向）"
                     HOLD["dir"] = 1 if steer > 0 else -1
-                    HOLD["until"] = now + (2.5 if "全堵" in act else 1.5)   # 全堵绕行更坚决
+                    HOLD["until"] = now + (2.5 if "全堵" in act else 1.5)
+
+            # 失败方向记忆：刚脱困过 6s 内不再往同方向绕（防 右转→撞→倒车→再右转 死循环）
+            if (steer != 0 and AVOID["dir"] and now < AVOID["until"]
+                    and steer * AVOID["dir"] > 0):
+                if (AVOID["dir"] > 0 and not warn_l) or (AVOID["dir"] < 0 and not warn_r):
+                    steer = -steer
+                    act = f"失败方向记忆→改绕另一边 {steer:+.0f}°"   # 全堵绕行更坚决
 
             if car:
                 want = args.speed if abs(steer) < 1 else max(10, args.speed // 2)

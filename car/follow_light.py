@@ -46,20 +46,37 @@ STEER_S = [0.0]
 NEAR_N = [0]
 
 
-def find_light(frame, v_th: int):
-    """最大亮斑 → (cx 归一化, 面积占比) 或 None。"""
+def find_light(frame, v_th: int, ignore_top: float = 0.18,
+               ignore_bottom: float = 0.22, v_core: int = 248):
+    """最大"手电核心"亮斑 → (cx 归一化, 面积占比) 或 None。
+
+    空间裁剪：顶部（吊灯）+ 底部（地板反光带——实测最大的饱和斑就在画面底部中央）。
+    评分：核心像素数×1000 + 面积。
+    """
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (0, 0, v_th), (180, 90, 255))   # 高亮、低饱和 = 白光核心
+    v = hsv[:, :, 2]
+    mask = cv2.inRange(hsv, (0, 0, v_th), (180, 90, 255))
+    if ignore_top > 0:
+        mask[: int(mask.shape[0] * ignore_top), :] = 0      # 忽略顶部（吊灯区）
+    if ignore_bottom > 0:
+        mask[int(mask.shape[0] * (1.0 - ignore_bottom)):, :] = 0   # 忽略底部（地板反光）
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    n, _, stats, cent = cv2.connectedComponentsWithStats(mask, 8)
+    n, lab, stats, cent = cv2.connectedComponentsWithStats(mask, 8)
     if n <= 1:
         return None
-    i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    area = int(stats[i, cv2.CC_STAT_AREA])
-    if area < 30:                                            # 噪点
+    best, best_score = None, -1
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < 30:                                # 噪点
+            continue
+        core = int((v[lab == i] >= v_core).sum())    # 近饱和像素 = 手电核心
+        score = core * 1000 + area
+        if score > best_score:
+            best, best_score = i, score
+    if best is None:
         return None
     h, w = frame.shape[:2]
-    return cent[i][0] / w, area / float(h * w)
+    return cent[best][0] / w, int(stats[best, cv2.CC_STAT_AREA]) / float(h * w)
 
 
 def main() -> int:
@@ -71,8 +88,12 @@ def main() -> int:
     ap.add_argument("--steer-sign", type=float, default=1.0)
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--v-th", type=int, default=200, help="亮度阈值（越高越只认强光）")
-    ap.add_argument("--near-area", type=float, default=0.15,
-                    help="贴近停车阈值（光斑占画面比）：实测手电 1m≈5%%、0.5m≈20%%，0.15≈0.6m 内停")
+    ap.add_argument("--ignore-top", type=float, default=0.18,
+                    help="忽略画面顶部比例（吊灯多在顶部）；0=不过滤")
+    ap.add_argument("--ignore-bottom", type=float, default=0.22,
+                    help="忽略画面底部比例（手电照地的反光带）；0=不过滤")
+    ap.add_argument("--near-area", type=float, default=0.28,
+                    help="贴近停车阈值（光斑占画面比）：约 0.5m≈20%%、0.4m≈28%%；调大=跟得更近")
     ap.add_argument("--no-lidar-stop", action="store_true",
                     help="关闭雷达近障刹车（默认开：车头 ±30° <0.35m 即刹）")
     args = ap.parse_args()
@@ -111,7 +132,7 @@ def main() -> int:
             if not ok:
                 time.sleep(0.05)
                 continue
-            tgt = find_light(frame, args.v_th)
+            tgt = find_light(frame, args.v_th, args.ignore_top, args.ignore_bottom)
             if tgt is None:
                 NEAR_N[0] = 0
                 if car:

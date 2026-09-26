@@ -153,6 +153,17 @@ def cmd_beep(on_time_ms: int) -> bytes:
     return build(FUNC_BEEP, struct.pack("<h", int(on_time_ms)))
 
 
+def cmd_rgb(r: int, g: int, b: int, led_id: int = 0xFF) -> bytes:
+    """彩色灯带（0x05）：led_id 0-14 指定灯珠、0xFF=全部；r/g/b 0-255。关灯 = (0,0,0)。"""
+    cl = lambda v: max(0, min(255, int(v)))  # noqa: E731
+    return build(FUNC_RGB, bytes([led_id & 0xFF, cl(r), cl(g), cl(b)]))
+
+
+def cmd_rgb_effect(effect: int, speed: int = 0xFF, parm: int = 0xFF) -> bytes:
+    """灯带特效（0x06）：effect 0-6；speed 1-10 或 0xFF(不改)；parm 0-6 或 0xFF(不改)。"""
+    return build(FUNC_RGB_EFFECT, bytes([effect & 0xFF, speed & 0xFF, parm & 0xFF]))
+
+
 def cmd_auto_report(enable: bool, forever: bool = False) -> bytes:
     return build(FUNC_AUTO_REPORT, bytes([1 if enable else 0, 0x5F if forever else 0x00]))
 

@@ -28,7 +28,7 @@
 - 视频/录像备用。
 
 ## 3. 基础项 4：摄像头（45 秒）
-- `python3 tools/capture_image.py` 落盘一张；浏览器开 `http://192.168.1.99:8081` 看实时画面（`tools/cam_stream.py`）；
+- `python3 tools/capture_image.py` 落盘一张；浏览器开 `http://192.168.1.99:8082` 看实时画面（`tools/web_view.py` 数据面板）；
 - 讲：自动探测设备 + Orbbec 插件劫持坑的规避 + 自写 MJPEG 流（报告素材）。
 
 ## 4. 基础项 5：WiFi 遥控（90 秒）

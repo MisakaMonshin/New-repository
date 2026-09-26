@@ -108,6 +108,13 @@ def test_parse_report_attitude():
     assert abs(rep["yaw"] - 0.9) < 1e-9
 
 
+def test_rgb_vector():
+    frame = P.cmd_rgb(255, 255, 255)
+    assert frame == bytes([0xFF, 0xFC, 0x07, 0x05, 0xFF, 0xFF, 0xFF, 0xFF, 0x08]), frame.hex(" ")
+    off = P.cmd_rgb(0, 0, 0)
+    assert off[4:8] == bytes([0xFF, 0, 0, 0])
+
+
 def test_akm_steer_clamped_to_45():
     f = P.decode(P.cmd_akm_steer(60))
     assert f.data[1] == 45
